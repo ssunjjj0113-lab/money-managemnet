@@ -1,6 +1,6 @@
 {
-  "name": "머니로그",
-  "short_name": "머니로그",
+  "name": "소비로그",
+  "short_name": "소비로그",
   "description": "달력에 하루 지출을 바로 적는 가계부",
   "lang": "ko",
   "start_url": "./",
