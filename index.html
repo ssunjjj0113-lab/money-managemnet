@@ -231,7 +231,7 @@ button { cursor: pointer; }
   <section aria-label="선택한 날의 지출">
     <div class="sec-head"><h2 id="dayTitle">11월 17일 화요일</h2><span class="num" id="dayTotal">0원</span></div>
     <div class="card list" id="list"></div>
-    <p class="hint" id="hint" hidden>항목을 누르면 삭제 버튼이 나와요. 할부는 남은 달까지 한 번에 지워져요.</p>
+    <p class="hint" id="hint" hidden>내역을 누르면 고치거나 지울 수 있어요. 할부는 남은 달까지 한 번에 바뀌어요.</p>
   </section>
 
   </main>
@@ -306,11 +306,11 @@ button { cursor: pointer; }
   </div>
   <button type="button" class="danger-row" id="gDel" hidden>이 목표 삭제</button>
 </form>
-<form class="sheet" id="sheet" aria-label="지출 추가" hidden>
+<form class="sheet" id="sheet" aria-label="지출" hidden>
   <div class="grabber"></div>
   <div class="sheet-bar">
     <button type="button" class="text-btn" id="cancel" style="justify-self:start">취소</button>
-    <h3>지출 추가</h3>
+    <h3 id="sheetTitle">지출 추가</h3>
     <button type="submit" class="text-btn" id="addBtn" disabled>추가</button>
   </div>
   <div class="amount-wrap">
@@ -339,6 +339,7 @@ button { cursor: pointer; }
     <div class="cats-label">분류</div>
     <div class="cats" id="cats"></div>
   </div>
+  <button type="button" class="danger-row" id="sDel" hidden>삭제</button>
 </form>
 
 <div class="toast" id="toast" role="status"></div>
@@ -460,32 +461,34 @@ button { cursor: pointer; }
     const box = $("list"); box.innerHTML = "";
     if (!list.length) box.innerHTML = `<div class="empty">이 날은 기록이 없어요</div>`;
     list.forEach((e) => {
-      const w = document.createElement("div"); w.className = "row-wrap" + (st.openRow === e.id ? " open" : "");
-      const del = document.createElement("button"); del.className = "del"; del.textContent = "삭제"; del.tabIndex = st.openRow === e.id ? 0 : -1;
-      if (e.inst) del.textContent = "할부 삭제";
-      del.addEventListener("click", () => {
-        if (e.inst) {
-          let cnt = 0;
-          for (const [mk, mo] of Object.entries(st.months)) {
-            const c = mo && mo.cal; if (!c) continue; let hit = false;
-            for (const dk of Object.keys(c)) { const before = c[dk].length; c[dk] = c[dk].filter((x) => !(x.inst && x.inst.gid === e.inst.gid)); if (c[dk].length !== before) { hit = true; cnt += before - c[dk].length; } if (!c[dk].length) delete c[dk]; }
-            if (hit) save(mk);
-          }
-          st.openRow = null; render(); toast(`할부 ${cnt}개월 모두 삭제했어요`); return;
-        }
-        const c = month(y, m).cal; c[st.d] = c[st.d].filter((x) => x.id !== e.id); if (!c[st.d].length) delete c[st.d];
-        st.openRow = null; save(key(y, m)); render(); toast("삭제했어요");
-      });
+      const w = document.createElement("div"); w.className = "row-wrap";
       const r = document.createElement("button"); r.className = "row";
       r.innerHTML = `<span class="ico" style="background:${catColor(e.cat)}">${catChar(e.cat)}</span><span class="t"><b></b><small></small></span><span class="amt">${fmt(e.amt)}원</span>`;
       r.querySelector("b").textContent = e.text || e.cat || "지출";
       if (e.inst) { const bd = document.createElement("span"); bd.className = "badge"; bd.textContent = `${e.inst.i}/${e.inst.n}`; r.querySelector("b").appendChild(bd); }
       r.querySelector("small").textContent = [e.cat, e.pay || "카드", e.inst ? `할부 ${e.inst.i}/${e.inst.n} · 총 ${fmt(e.inst.total)}원` : ""].filter(Boolean).join(" · ");
-      r.setAttribute("aria-label", `${e.text || e.cat} ${fmt(e.amt)}원, 눌러서 삭제 버튼 보기`);
-      r.addEventListener("click", () => { st.openRow = st.openRow === e.id ? null : e.id; render(); });
-      w.append(del, r); box.appendChild(w);
+      r.setAttribute("aria-label", `${e.text || e.cat} ${fmt(e.amt)}원, 눌러서 고치기`);
+      r.addEventListener("click", () => openSheet({ e, y, m, d: st.d }));
+      w.append(r); box.appendChild(w);
     });
     $("hint").hidden = !list.length;
+  }
+
+  /* ---------- remove helpers ---------- */
+  function removeGroup(gid) {
+    let cnt = 0;
+    for (const [mk, mo] of Object.entries(st.months)) {
+      const c = mo && mo.cal; if (!c) continue; let hit = false;
+      for (const dk of Object.keys(c)) { const before = c[dk].length; c[dk] = c[dk].filter((x) => !(x.inst && x.inst.gid === gid)); if (c[dk].length !== before) { hit = true; cnt += before - c[dk].length; } if (!c[dk].length) delete c[dk]; }
+      if (hit) save(mk);
+    }
+    return cnt;
+  }
+  function removeOne(ed) { const c = month(ed.y, ed.m).cal; c[ed.d] = (c[ed.d] || []).filter((x) => x.id !== ed.e.id); if (!c[ed.d].length) delete c[ed.d]; save(key(ed.y, ed.m)); }
+  function groupStart(gid) {
+    for (const [mk, mo] of Object.entries(st.months)) { const c = mo && mo.cal; if (!c) continue;
+      for (const dk of Object.keys(c)) for (const x of c[dk]) if (x.inst && x.inst.gid === gid && x.inst.i === 1) { const [, yy, mm] = mk.split("-"); return iso(+yy, +mm, +dk); } }
+    return null;
   }
 
   /* ---------- sheet ---------- */
@@ -524,30 +527,48 @@ button { cursor: pointer; }
       $("cats").appendChild(b);
     });
   }
-  function openSheet() {
-    setAmt(0); $("memo").value = ""; $("date").value = iso(st.y, st.m, st.d);
-    st.inst = 1; st.custom = false; $("months").value = ""; $("customRow").hidden = true;
-    try { st.pay = localStorage.getItem("daily.lastPay") || "카드"; } catch (e) { st.pay = "카드"; } renderPay();
-    [...$("seg").children].forEach((x, i) => x.setAttribute("aria-pressed", i === 0)); updateInstNote();
-    try { st.cat = localStorage.getItem("daily.lastCat") || st.cat; } catch (e) {}
+  function openSheet(ed) {
+    st.editing = ed && ed.e ? ed : null;
+    const E = st.editing && st.editing.e;
+    $("sheetTitle").textContent = E ? "지출 수정" : "지출 추가"; $("addBtn").textContent = E ? "저장" : "추가";
+    $("sDel").hidden = !E; $("sDel").textContent = E && E.inst ? `할부 ${E.inst.n}개월 전체 삭제` : "삭제"; delete $("sDel").dataset.c;
+    setAmt(E ? (E.inst ? E.inst.total : E.amt) : 0); $("memo").value = E ? (E.text === E.cat ? "" : E.text || "") : "";
+    $("date").value = E ? (E.inst ? (groupStart(E.inst.gid) || iso(ed.y, ed.m, ed.d)) : iso(ed.y, ed.m, ed.d)) : iso(st.y, st.m, st.d);
+    const n = E && E.inst ? E.inst.n : 1;
+    st.inst = [1, 3, 6, 12].includes(n) ? n : 1; st.custom = ![1, 3, 6, 12].includes(n);
+    $("months").value = st.custom ? String(n) : ""; $("customRow").hidden = !st.custom;
+    if (E) st.pay = /이체|계좌|송금/.test(E.pay || "") ? "계좌이체" : "카드";
+    else { try { st.pay = localStorage.getItem("daily.lastPay") || "카드"; } catch (e) { st.pay = "카드"; } }
+    renderPay();
+    [...$("seg").children].forEach((x) => x.setAttribute("aria-pressed", st.custom ? x.dataset.n === "0" : +x.dataset.n === st.inst)); updateInstNote();
+    if (E) st.cat = E.cat || "기타"; else { try { st.cat = localStorage.getItem("daily.lastCat") || st.cat; } catch (e) {} }
     renderCats();
     $("scrim").hidden = false; $("sheet").hidden = false;
     requestAnimationFrame(() => { $("scrim").classList.add("on"); $("sheet").classList.add("on"); });
-    setTimeout(() => amt.focus(), 250);
+    if (!E) setTimeout(() => amt.focus(), 250);
   }
   function closeSheet() {
     $("scrim").classList.remove("on"); $("sheet").classList.remove("on");
     setTimeout(() => { $("scrim").hidden = true; $("sheet").hidden = true; }, 300);
   }
-  $("fab").addEventListener("click", openSheet);
+  $("fab").addEventListener("click", () => openSheet(null));
   $("cancel").addEventListener("click", closeSheet);
+  $("sDel").addEventListener("click", () => {
+    const ed = st.editing; if (!ed) return; const b = $("sDel");
+    if (!b.dataset.c) { b.dataset.c = "1"; b.textContent = "한 번 더 누르면 삭제돼요"; setTimeout(() => { if (b.dataset.c) { delete b.dataset.c; b.textContent = ed.e.inst ? `할부 ${ed.e.inst.n}개월 전체 삭제` : "삭제"; } }, 2500); return; }
+    delete b.dataset.c;
+    let msg = "삭제했어요";
+    if (ed.e.inst) msg = `할부 ${removeGroup(ed.e.inst.gid)}개월 모두 삭제했어요`; else removeOne(ed);
+    st.editing = null; closeSheet(); render(); toast(msg);
+  });
   $("scrim").addEventListener("click", () => { if (!$("sheet").hidden) closeSheet(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("sheet").hidden) closeSheet(); });
   $("sheet").addEventListener("submit", (e) => {
     e.preventDefault();
     const n = parseAmt(); if (!n) return;
     const [y, m, d] = ($("date").value || iso(st.y, st.m, st.d)).split("-").map(Number);
-    const text = $("memo").value.trim() || st.cat, k = instN();
+    const text = $("memo").value.trim() || st.cat, k = instN(), ed = st.editing;
+    if (ed) { if (ed.e.inst) removeGroup(ed.e.inst.gid); else removeOne(ed); }
     if (k <= 1) { const mo = month(y, m); (mo.cal[d] ||= []).push({ id: uid(), text, amt: n, cat: st.cat, pay: st.pay }); save(key(y, m)); }
     else {
       const gid = uid(), per = Math.floor(n / k), first = n - per * (k - 1);
@@ -558,7 +579,8 @@ button { cursor: pointer; }
       }
     }
     try { localStorage.setItem("daily.lastCat", st.cat); localStorage.setItem("daily.lastPay", st.pay); } catch (err) {}
-    st.y = y; st.m = m; st.d = d; closeSheet(); render(); toast(k > 1 ? `${fmt(n)}원을 ${k}개월 할부로 추가했어요` : `${fmt(n)}원 추가했어요`);
+    st.y = y; st.m = m; st.d = d; st.editing = null; closeSheet(); render();
+    toast(ed ? "수정했어요" : k > 1 ? `${fmt(n)}원을 ${k}개월 할부로 추가했어요` : `${fmt(n)}원 추가했어요`);
   });
 
   /* ---------- nav ---------- */
